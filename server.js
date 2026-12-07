@@ -1666,7 +1666,13 @@ pm2.connect(async (err) => {
         isPm2NotifyTypeEnabled(settings, name, 'crash') &&
         shouldNotifyProcess(name, 'exit')
       ) {
-        await sendNotification(`⚠️ Alert: Il processo '${name}' è crashato! (Riavvio automatico in corso...)`);
+        const exitCode = data?.process?.pm2_env?.exit_code ?? data?.process?.exit_code;
+        // 130 = SIGINT da PM2 (max_memory_restart, pm2 restart, deploy): non è un crash applicativo
+        if (exitCode === 130 || exitCode === 0) {
+          logEvent('pm2_exit_graceful', { process: name, exitCode });
+        } else {
+          await sendNotification(`⚠️ Alert: Il processo '${name}' è crashato! (Riavvio automatico in corso...)`);
+        }
       }
       if (
         ev === 'restart' &&
@@ -1685,6 +1691,14 @@ pm2.connect(async (err) => {
       const settings = await loadSettings();
       const sendException = settings.notifyOnException === true || (settings.notifyOnException !== false && settings.notifyOnCrash !== false);
       if (!sendException || !isPm2NotifyTypeEnabled(settings, name, 'exception') || !shouldNotifyProcess(name, 'exception')) return;
+      const noise =
+        /Failed to find Server Action "x"/i.test(msg) ||
+        /Cannot find module '.*standalone\/server\.js'/i.test(msg) ||
+        (msg === 'Errore non gestito' && /tiberi-v2|jethealth/i.test(name));
+      if (noise) {
+        logEvent('pm2_exception_suppressed', { process: name, message: msg.slice(0, 80) });
+        return;
+      }
       await sendNotification(`⚠️ Alert: Il processo '${name}' ha emesso un'eccezione: ${msg}`);
     });
     bus.on('log:err', async (data) => {
