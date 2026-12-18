@@ -2,6 +2,7 @@
  * Avvisa su Discord quando SSH accetta un login.
  * Il cursore del journal parte da "adesso": i login già passati non vengono rinotificati.
  * Se l'invio fallisce, il cursore non avanza e il tentativo si ripete.
+ * Gli IP in KNOWN (tuoi IP fidati) non generano notifica: solo etichetta se servisse.
  */
 const fs = require('fs');
 const path = require('path');
@@ -12,10 +13,15 @@ const { loadSettings } = require('./settings');
 const execFileAsync = promisify(execFile);
 const CURSOR_PATH = path.join(__dirname, '..', 'logs', 'ssh-login.cursor');
 const ACCEPTED = /^(\S+).*Accepted\s+(password|publickey)\s+for\s+(\S+)\s+from\s+(\S+)\s+port\s+(\d+)/;
+/** IP fidati: niente webhook Discord su login da questi indirizzi. */
 const KNOWN = {
   '80.180.75.73': 'tuo IP',
   '93.63.141.98': 'tuo IP',
 };
+
+function isMutedSshNotifyIp(ip) {
+  return Boolean(KNOWN[String(ip || '').trim()]);
+}
 
 let running = false;
 
@@ -118,6 +124,15 @@ async function pollSshLogins(logEvent = () => {}) {
       return;
     }
     for (const hit of hits) {
+      if (isMutedSshNotifyIp(hit.ip)) {
+        logEvent('ssh_login_notify_skipped', {
+          reason: 'known_ip',
+          user: hit.user,
+          ip: hit.ip,
+          method: hit.method,
+        });
+        continue;
+      }
       await postDiscord(url, messageFor(hit));
       logEvent('ssh_login_notified', { user: hit.user, ip: hit.ip, method: hit.method });
     }
@@ -129,4 +144,4 @@ async function pollSshLogins(logEvent = () => {}) {
   }
 }
 
-module.exports = { pollSshLogins, messageFor };
+module.exports = { pollSshLogins, messageFor, isMutedSshNotifyIp, KNOWN };
